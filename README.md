@@ -1,6 +1,6 @@
 # FlyMap
 
-A small Tkinter desktop app that turns a CSV or TSV report export into an interactive Plotly density map. The first iteration uses invented coordinates around Perth; address geocoding will be added later.
+A small Tkinter desktop app that turns a CSV or TSV report export into an interactive Plotly density map. It uses latitude/longitude columns from the source file when available, or geocodes an address column with the selected service.
 
 ## Run it
 
@@ -9,17 +9,26 @@ python -m pip install -r requirements.txt
 python flymap.py
 ```
 
-Choose a CSV/TSV export, select the severity column, then choose **Create synthetic dataset and open map**. The app writes `output/perth_demo.csv` and `output/perth_heatmap.html`.
+Choose a CSV/TSV export, select the severity column, then select existing coordinate columns or an address column and its geocoding service. Existing coordinate columns and Nominatim results are written to `output/map_data.csv` and `output/perth_heatmap.html`. Mapbox address results are temporary: the map preview is served from memory on localhost with cache-prevention headers, and coordinates are not written to either file.
 
-The input reader supports UTF-8 and UTF-16 files with comma or tab delimiters. For privacy, the generated demo CSV contains only a generated record ID, the selected severity value, invented latitude/longitude, and a coordinate-type label. It does not copy names, addresses, phone numbers, email addresses, or free text.
+The GUI shows only the location controls for the selected source. Choosing Nominatim shows its domain and 1.1 second request-delay note; choosing Mapbox shows its token and temporary-preview information. The token is also shown when a Mapbox basemap is selected because that style requires it.
+
+Choose OpenStreetMap or a Mapbox style in the GUI. Mapbox styles require an access token. Enter it in the token field and select **Save settings** to reuse it on future launches. It is saved in the ignored local `settings.json` file and embedded in Mapbox HTML output, where it is visible to the browser. Use a public Mapbox token with appropriate URL and scope restrictions; do not use a secret server token.
+
+The input reader supports UTF-8 and UTF-16 files with comma or tab delimiters. The map CSV contains a generated record ID, severity, latitude, longitude, and coordinate source. It does not copy names, addresses, phone numbers, email addresses, or free text.
 
 ## Code layout
 
 - `file.py` (`FileHandler`) owns project paths and CSV output.
-- `data.py` (`DataHandler`) reads reports and prepares privacy-safe synthetic map records.
+- `data.py` (`DataHandler`) reads reports and extracts existing coordinate columns.
+- `location.py` (`LocationGenerator`) geocodes addresses with Mapbox or a configured Nominatim endpoint.
+- `preview.py` (`MemoryMapPreview`) serves temporary Mapbox previews from RAM on loopback.
+- `settings.json` stores the locally saved Mapbox access token and is excluded from version control.
 - `plotter.py` (`HeatmapGenerator`) creates the Plotly heatmap HTML.
 - `flymap.py` (`FlyMapApp`) contains the Tkinter interface and coordinates those classes.
 
-## Demo coordinates
+`LocationGenerator` uses geopy's synchronous `RateLimiter` with a minimum 1.1 second gap between Nominatim requests. It caches repeated addresses within the generator instance. A Nominatim domain must be supplied explicitly; address data is not sent to a public service by default. The public Nominatim endpoint's current policy restricts generic geocoding tools produced by AI coding platforms, so configure a self-hosted or otherwise approved endpoint.
 
-The synthetic points are generated deterministically around Perth, Fremantle, Joondalup, Armadale, and nearby eastern suburbs. They are illustrative and do not correspond to the source addresses. The heatmap uses severity as its weight; when a value has no number, it defaults to 1.
+## Coordinate lookup
+
+Nominatim requests are made sequentially with a 1.1 second minimum gap and repeated addresses are cached during a run. TLS verification uses the `certifi` CA bundle. If your approved endpoint uses a private CA, set `SSL_CERT_FILE` to that CA bundle path before launching the app. Enter a self-hosted or otherwise approved Nominatim domain; the public Nominatim endpoint is not enabled for this generic app. Mapbox uses its forward geocoding v6 endpoint with temporary results, which are neither cached nor written to disk. Mapbox requires geocoding results to be used with a Mapbox map, so the app blocks the OpenStreetMap style for Mapbox-geocoded previews. The heatmap uses the selected severity as its weight; when a value has no number, it defaults to 1.

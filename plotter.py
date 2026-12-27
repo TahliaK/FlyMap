@@ -31,19 +31,39 @@ class HeatmapGenerator:
         zoom = min(math.log2(1000 / (512 * longitude_fraction)), math.log2(700 / (512 * latitude_fraction))) - 0.55
         return center, max(1.0, min(16.0, zoom))
 
-    def create(self, rows: list[dict[str, str]], html_path: str | Path) -> Path:
-        if not rows:
-            raise ValueError("There is no map data to plot.")
+    def create(
+        self,
+        rows: list[dict[str, str]],
+        html_path: str | Path,
+        map_style: str = "open-street-map",
+        access_token: str = "",
+    ) -> Path:
         destination = Path(html_path)
         destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(
+            self.render_html(rows, map_style=map_style, access_token=access_token),
+            encoding="utf-8",
+        )
+        return destination
+
+    def render_html(
+        self,
+        rows: list[dict[str, str]],
+        map_style: str = "open-street-map",
+        access_token: str = "",
+    ) -> str:
+        """Render a map document in memory without writing coordinates to disk."""
+        if not rows:
+            raise ValueError("There is no map data to plot.")
+        if map_style != "open-street-map" and not access_token.strip():
+            raise ValueError("Enter a Mapbox access token to use a Mapbox map style.")
         center, zoom = self._view_for_rows(rows)
 
         try:
             import pandas as pd
             import plotly.express as px
         except ImportError:
-            self._write_cdn_html(rows, destination, center, zoom)
-            return destination
+            return self._render_cdn_html(rows, center, zoom, map_style, access_token)
 
         frame = pd.DataFrame(rows)
         frame["latitude"] = pd.to_numeric(frame["latitude"])
@@ -55,7 +75,7 @@ class HeatmapGenerator:
             lon="longitude",
             z="severity",
             radius=14,
-            mapbox_style="open-street-map",
+            mapbox_style=map_style,
             color_continuous_scale=[
                 [0.0, "rgba(49,54,149,0)"],
                 [0.25, "rgba(69,117,180,0.28)"],
@@ -66,16 +86,22 @@ class HeatmapGenerator:
             title="Reports by location",
             hover_data={"record_id": True, "severity": True, "latitude": False, "longitude": False},
         )
-        figure.update_layout(mapbox={"center": center, "zoom": zoom})
+        mapbox_layout = {"center": center, "zoom": zoom}
+        if map_style != "open-street-map" and access_token.strip():
+            mapbox_layout["accesstoken"] = access_token.strip()
+        figure.update_layout(mapbox=mapbox_layout)
         figure.update_layout(margin={"l": 0, "r": 0, "t": 48, "b": 0})
-        figure.write_html(destination, include_plotlyjs=True, full_html=True)
-        return destination
+        return figure.to_html(include_plotlyjs=True, full_html=True)
 
     @staticmethod
-    def _write_cdn_html(
-        rows: list[dict[str, str]], destination: Path, center: dict[str, float], zoom: float
-    ) -> None:
-        """Fallback for environments that cannot install the local Plotly package."""
+    def _render_cdn_html(
+        rows: list[dict[str, str]],
+        center: dict[str, float],
+        zoom: float,
+        map_style: str,
+        access_token: str,
+    ) -> str:
+        """Build a Plotly CDN document without saving its map data."""
         trace = {
             "type": "densitymapbox",
             "lat": [float(row["latitude"]) for row in rows],
@@ -95,13 +121,14 @@ class HeatmapGenerator:
         }
         layout = {
             "title": "Reports by location",
-            "mapbox": {"style": "open-street-map", "center": center, "zoom": zoom},
+            "mapbox": {"style": map_style, "center": center, "zoom": zoom},
             "margin": {"l": 0, "r": 0, "t": 48, "b": 0},
         }
-        destination.write_text(
+        if map_style != "open-street-map" and access_token.strip():
+            layout["mapbox"]["accesstoken"] = access_token.strip()
+        return (
             '<!doctype html><meta charset="utf-8"><title>FlyMap · Perth demo</title>'
             '<div id="map" style="height:100vh;width:100vw"></div>'
             '<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>'
-            f'<script>Plotly.newPlot("map",{json.dumps([trace])},{json.dumps(layout)},{{responsive:true}})</script>',
-            encoding="utf-8",
+            f'<script>Plotly.newPlot("map",{json.dumps([trace])},{json.dumps(layout)},{{responsive:true}})</script>'
         )

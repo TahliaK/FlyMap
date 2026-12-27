@@ -1,9 +1,8 @@
-"""CSV data loading and synthetic demo dataset preparation."""
+"""CSV loading and coordinate-column preparation."""
 
 from __future__ import annotations
 
 import csv
-import random
 import re
 from pathlib import Path
 
@@ -11,15 +10,7 @@ from file import FileHandler
 
 
 class DataHandler:
-    """Owns the report rows and converts them to privacy-safe demo rows."""
-
-    PERTH_CENTRES = (
-        (-31.9523, 115.8613),  # Perth
-        (-32.0569, 115.7439),  # Fremantle
-        (-31.7460, 115.7660),  # Joondalup
-        (-32.1450, 116.0150),  # Armadale
-        (-31.9000, 115.9300),  # eastern suburbs
-    )
+    """Owns source report rows and extracts map-safe coordinate records."""
 
     def __init__(self, file_handler: FileHandler | None = None) -> None:
         self.file_handler = file_handler or FileHandler()
@@ -74,25 +65,40 @@ class DataHandler:
         match = re.search(r"\d+(?:\.\d+)?", value or "")
         return float(match.group()) if match else 1.0
 
-    def get_map_data(self, severity_column: str, seed: int = 2026) -> list[dict[str, str]]:
-        """Return synthetic map records; source PII is not copied."""
+    def get_coordinate_data(
+        self,
+        latitude_column: str,
+        longitude_column: str,
+        severity_column: str | None = None,
+    ) -> list[dict[str, str]]:
+        """Build map data from existing coordinate columns."""
         if not self._rows:
             raise ValueError("Load a CSV or TSV file before creating map data.")
-        if severity_column not in self._headers:
+        for column in (latitude_column, longitude_column):
+            if column not in self._headers:
+                raise ValueError(f"Unknown coordinate column: {column}")
+        if severity_column and severity_column not in self._headers:
             raise ValueError(f"Unknown severity column: {severity_column}")
 
-        rng = random.Random(seed)
         result = []
         for index, source_row in enumerate(self._rows, start=1):
-            centre_lat, centre_lon = self.PERTH_CENTRES[(index - 1) % len(self.PERTH_CENTRES)]
+            try:
+                latitude = float(source_row.get(latitude_column, ""))
+                longitude = float(source_row.get(longitude_column, ""))
+            except (TypeError, ValueError):
+                continue
+            if not -90 <= latitude <= 90 or not -180 <= longitude <= 180:
+                continue
             result.append({
-                "record_id": f"DEMO-{index:03d}",
-                "severity": f"{self._numeric_severity(source_row.get(severity_column, '1')):g}",
-                "latitude": f"{centre_lat + rng.gauss(0, 0.018):.6f}",
-                "longitude": f"{centre_lon + rng.gauss(0, 0.025):.6f}",
-                "coordinate_type": "synthetic_demo",
+                "record_id": f"ROW-{index:05d}",
+                "severity": f"{self._numeric_severity(source_row.get(severity_column, '1')):g}" if severity_column else "1",
+                "latitude": f"{latitude:.6f}",
+                "longitude": f"{longitude:.6f}",
+                "coordinate_type": "source_columns",
             })
+        if not result:
+            raise ValueError("No rows contained valid latitude/longitude values.")
         return result
 
-    def save_map_data(self, rows: list[dict[str, str]], name: str = "perth_demo.csv") -> Path:
+    def save_map_data(self, rows: list[dict[str, str]], name: str = "map_data.csv") -> Path:
         return self.file_handler.write_csv(rows, self.file_handler.output_path(name))
