@@ -46,11 +46,12 @@ class HeatmapGenerator:
         html_path: str | Path,
         map_style: str = "open-street-map",
         access_token: str = "",
+        title: str = "Reports by location",
     ) -> Path:
         destination = Path(html_path)
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_text(
-            self.render_html(rows, map_style=map_style, access_token=access_token),
+            self.render_html(rows, map_style=map_style, access_token=access_token, title=title),
             encoding="utf-8",
         )
         return destination
@@ -60,6 +61,7 @@ class HeatmapGenerator:
         rows: list[dict[str, str]],
         map_style: str = "open-street-map",
         access_token: str = "",
+        title: str = "Reports by location",
     ) -> str:
         """Render a map document in memory without writing coordinates to disk."""
         if not rows:
@@ -72,14 +74,17 @@ class HeatmapGenerator:
             import pandas as pd
             import plotly.express as px
         except ImportError:
-            return self._render_cdn_html(rows, center, zoom, map_style, access_token)
+            return self._render_cdn_html(rows, center, zoom, map_style, access_token, title)
 
         frame = pd.DataFrame(rows)
         frame["latitude"] = pd.to_numeric(frame["latitude"])
         frame["longitude"] = pd.to_numeric(frame["longitude"])
         frame["severity"] = pd.to_numeric(frame["severity"], errors="coerce").fillna(1)
-        frame["map_label"] = frame.get("report_date", frame["record_id"])
-        frame["map_label"] = frame["map_label"].fillna("").replace("", frame["record_id"])
+        if "report_date" in frame.columns:
+            report_dates = frame["report_date"].fillna("").astype(str)
+            frame["map_label"] = report_dates.where(report_dates.str.strip().ne(""), frame["record_id"])
+        else:
+            frame["map_label"] = frame["record_id"]
         figure = px.density_mapbox(
             frame,
             lat="latitude",
@@ -88,7 +93,7 @@ class HeatmapGenerator:
             radius=HEAT_RADIUS,
             mapbox_style=map_style,
             color_continuous_scale=HEAT_COLORSCALE,
-            title="Reports by location",
+            title=title,
             hover_data={"map_label": True, "severity": True, "latitude": False, "longitude": False},
         )
         figure.add_scattermapbox(
@@ -123,6 +128,7 @@ class HeatmapGenerator:
         zoom: float,
         map_style: str,
         access_token: str,
+        title: str,
     ) -> str:
         """Build a Plotly CDN document without saving its map data."""
         trace = {
@@ -156,7 +162,7 @@ class HeatmapGenerator:
             "showlegend": False,
         }
         layout = {
-            "title": "Reports by location",
+            "title": title,
             "mapbox": {"style": map_style, "center": center, "zoom": zoom},
             "margin": {"l": 0, "r": 0, "t": 48, "b": 0},
         }

@@ -41,7 +41,7 @@ class DataHandler:
             "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M",
             "%Y-%m-%d", "%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M", "%d/%m/%Y",
             "%d-%m-%Y %H:%M", "%d-%m-%Y", "%b %d %Y %H:%M", "%b %d %Y",
-            "%b %d, %Y", "%B %d %Y", "%d %b %Y", "%d %B %Y",
+            "%b %d, %Y", "%B %d %Y", "%d %b %Y", "%d %b %y", "%d %B %Y",
         ):
             try:
                 return datetime.strptime(date_text, date_format).date()

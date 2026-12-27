@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import webbrowser
 import threading
+from datetime import datetime
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
@@ -81,8 +82,20 @@ class FlyMapApp(tk.Tk):
         self.nominatim_domain.set(settings.get("nominatim_domain", ""))
 
     def _build_interface(self) -> None:
-        outer = ttk.Frame(self, padding=24)
-        outer.pack(fill="both", expand=True)
+        shell = ttk.Frame(self)
+        shell.pack(fill="both", expand=True)
+        self.canvas = tk.Canvas(shell, highlightthickness=0, borderwidth=0)
+        scrollbar = ttk.Scrollbar(shell, orient="vertical", command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        self.canvas.pack(side="left", fill="both", expand=True)
+        outer = ttk.Frame(self.canvas, padding=24)
+        self._canvas_window = self.canvas.create_window((0, 0), window=outer, anchor="nw")
+        outer.bind("<Configure>", self._update_scroll_region)
+        self.canvas.bind("<Configure>", self._resize_scroll_content)
+        self.bind_all("<MouseWheel>", self._on_mousewheel)
+        self.bind_all("<Button-4>", self._on_mousewheel)
+        self.bind_all("<Button-5>", self._on_mousewheel)
         ttk.Label(outer, text="Report location heatmap", font=("TkDefaultFont", 19, "bold")).pack(anchor="w")
         ttk.Label(
             outer,
@@ -177,7 +190,7 @@ class FlyMapApp(tk.Tk):
             values=("Mapbox", "Nominatim"), width=16,
         )
         self.geocoder_picker.pack(side="left", padx=8)
-        self.geocoder_picker.bind("<<ComboboxSelected>>", self._update_location_controls)
+        self.geocoder_picker.bind("<<ComboboxSelected>>", self._on_geocoder_changed)
 
         self.nominatim_row = ttk.Frame(self.location_options)
         nominatim_field_row = ttk.Frame(self.nominatim_row)
@@ -243,13 +256,31 @@ class FlyMapApp(tk.Tk):
             foreground="#555",
             wraplength=620,
         ).pack(anchor="w", side="bottom")
-        self.location_mode_picker.bind("<<ComboboxSelected>>", self._update_location_controls)
+        self.location_mode_picker.bind("<<ComboboxSelected>>", self._on_location_mode_changed)
         self.filter_date_column.trace_add("write", self._update_nominatim_estimate)
         self.filter_start_date.trace_add("write", self._update_nominatim_estimate)
         self.filter_end_date.trace_add("write", self._update_nominatim_estimate)
         self.geocoder_picker.bind("<<ComboboxSelected>>", self._update_nominatim_estimate, add="+")
         self.address_picker.bind("<<ComboboxSelected>>", self._update_nominatim_estimate)
         self._update_location_controls()
+
+    def _update_scroll_region(self, _event: object | None = None) -> None:
+        self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+
+    def _resize_scroll_content(self, event: tk.Event) -> None:
+        self.canvas.itemconfigure(self._canvas_window, width=event.width)
+
+    def _on_mousewheel(self, event: tk.Event) -> str:
+        if getattr(event, "num", None) == 4:
+            units = -1
+        elif getattr(event, "num", None) == 5:
+            units = 1
+        elif abs(event.delta) >= 120:
+            units = int(-event.delta / 120)
+        else:
+            units = -1 if event.delta > 0 else 1
+        self.canvas.yview_scroll(units, "units")
+        return "break"
 
     def _update_location_controls(self, _event: object | None = None) -> None:
         self._update_map_style_options()
@@ -297,6 +328,16 @@ class FlyMapApp(tk.Tk):
         self.map_style_picker["values"] = styles
         if self.map_style.get() not in styles:
             self.map_style.set(styles[0])
+
+    def _on_geocoder_changed(self, _event: object | None = None) -> None:
+        if self.geocoder_method.get() == "Nominatim":
+            self.map_style.set("OpenStreetMap")
+        self._update_location_controls()
+
+    def _on_location_mode_changed(self, _event: object | None = None) -> None:
+        if self.location_mode.get() == "Geocode an address column" and self.geocoder_method.get() == "Nominatim":
+            self.map_style.set("OpenStreetMap")
+        self._update_location_controls()
 
     def choose_file(self) -> None:
         chosen = filedialog.askopenfilename(
@@ -355,6 +396,8 @@ class FlyMapApp(tk.Tk):
             modes.append("Geocode an address column")
         self.location_mode_picker["values"] = modes
         self.location_mode.set(modes[0] if modes else "")
+        if self.location_mode.get() == "Geocode an address column" and self.geocoder_method.get() == "Nominatim":
+            self.map_style.set("OpenStreetMap")
         self._update_location_controls()
         self._update_nominatim_estimate()
         self.status.set("Ready. Existing coordinates will be used directly, or choose address lookup.")
@@ -442,6 +485,12 @@ class FlyMapApp(tk.Tk):
             )
             if not source_rows:
                 raise ValueError("No rows match the selected date range.")
+            map_title = self._map_title(
+                source_rows,
+                options["date_column"],
+                options["start_date"],
+                options["end_date"],
+            )
 
             def report_progress(processed: int, total: int) -> None:
                 remaining = max(0, total - processed)
@@ -489,16 +538,25 @@ class FlyMapApp(tk.Tk):
                     map_data,
                     map_style=options["map_style"],
                     access_token=options["access_token"],
+                    title=map_title,
                 )
                 preview_url = self.preview_server.open(html)
                 self.after(0, lambda: self._map_ready(len(map_data), preview_url=preview_url))
                 return
-            data_path = self.file_handler.write_csv(map_data, self.file_handler.output_path("map_data.csv"))
+            timestamped = (
+                options["mode"] == "Geocode an address column"
+                and options["geocoder_method"] == "Nominatim"
+            )
+            run_code = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+            data_name = f"map_data_nominatim_{run_code}.csv" if timestamped else "map_data.csv"
+            map_name = f"perth_heatmap_nominatim_{run_code}.html" if timestamped else "perth_heatmap.html"
+            data_path = self.file_handler.write_csv(map_data, self.file_handler.output_path(data_name))
             map_path = self.heatmap_generator.create(
                 map_data,
-                self.file_handler.output_path("perth_heatmap.html"),
+                self.file_handler.output_path(map_name),
                 map_style=options["map_style"],
                 access_token=options["access_token"],
+                title=map_title,
             )
             self.after(0, lambda: self._map_ready(len(map_data), data_path=data_path, map_path=map_path))
         except Exception as exc:
@@ -547,6 +605,23 @@ class FlyMapApp(tk.Tk):
             "Mapbox Dark": "dark",
             "Mapbox Satellite": "satellite",
         }[self.map_style.get()]
+
+    @staticmethod
+    def _map_title(
+        rows: list[dict[str, str]], date_column: str, start_date: str, end_date: str
+    ) -> str:
+        title = "Reports by location"
+        start_date = start_date.strip()
+        end_date = end_date.strip()
+        parsed_dates = [
+            parsed
+            for row in rows
+            if (parsed := DataHandler._parse_source_date(row.get(date_column, ""))) is not None
+        ] if date_column else []
+        first = min(parsed_dates).isoformat() if parsed_dates else "date unavailable"
+        last = max(parsed_dates).isoformat() if parsed_dates else "date unavailable"
+        title += f" — FROM {start_date or first} TO {end_date or last}"
+        return title
 
     def save_token(self) -> None:
         try:
