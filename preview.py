@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from threading import Thread
 
 
@@ -40,6 +41,10 @@ class MemoryMapPreview:
             Thread(target=self._server.serve_forever, daemon=True).start()
         host, port = self._server.server_address
         return f"http://{host}:{port}/map"
+
+    def open_file(self, path: str | Path) -> str:
+        """Serve a saved map over loopback so browser tile requests have an HTTP origin."""
+        return self.open(Path(path).read_text(encoding="utf-8"))
 
     def close(self) -> None:
         if self._server is not None:

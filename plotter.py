@@ -119,7 +119,70 @@ class HeatmapGenerator:
             mapbox_layout["accesstoken"] = access_token.strip()
         figure.update_layout(mapbox=mapbox_layout)
         figure.update_layout(margin={"l": 0, "r": 0, "t": 48, "b": 0})
-        return figure.to_html(include_plotlyjs=True, full_html=True)
+        html = figure.to_html(
+            include_plotlyjs=True,
+            full_html=True,
+            div_id="flymap-map",
+            config={
+                "responsive": True,
+                "modeBarButtonsToRemove": [
+                    "zoomInMapbox", "zoomOutMapbox", "resetViewMapbox",
+                    "zoomInMap", "zoomOutMap", "resetViewMap",
+                ],
+            },
+        )
+        return self._add_zoom_controls(html, center, zoom)
+
+    @staticmethod
+    def _add_zoom_controls(html: str, center: dict[str, float], zoom: float) -> str:
+        """Add explicit map zoom buttons that work independently of Plotly's modebar."""
+        controls = f"""
+<style>
+  .flymap-zoom-controls {{ position: fixed; z-index: 10000; left: 14px; top: 64px;
+    display: flex; flex-direction: column; gap: 6px; }}
+  .flymap-zoom-controls button {{ width: 42px; height: 42px; border: 1px solid #aaa;
+    border-radius: 5px; background: #fff; color: #222; font: 700 25px/1 sans-serif;
+    box-shadow: 0 1px 5px #0004; cursor: pointer; }}
+  .flymap-zoom-controls button:hover {{ background: #f0f0f0; }}
+  .flymap-zoom-controls button:focus-visible {{ outline: 3px solid #2868c7; outline-offset: 2px; }}
+</style>
+<nav class="flymap-zoom-controls" aria-label="Map zoom controls">
+  <button type="button" id="flymap-zoom-in" aria-label="Zoom in" title="Zoom in">+</button>
+  <button type="button" id="flymap-zoom-out" aria-label="Zoom out" title="Zoom out">−</button>
+  <button type="button" id="flymap-reset-view" aria-label="Reset map view" title="Reset map view">⌂</button>
+</nav>
+<script>
+(() => {{
+  const initialCenter = {json.dumps(center)};
+  const initialZoom = {json.dumps(zoom)};
+  const maxZoom = 22;
+  const map = document.getElementById('flymap-map') || document.querySelector('.plotly-graph-div');
+  if (!map) return;
+  let zoom = initialZoom;
+  const currentZoom = () => {{
+    const rendered = Number(map._fullLayout?.mapbox?.zoom);
+    return Number.isFinite(rendered) ? rendered : zoom;
+  }};
+  document.getElementById('flymap-zoom-in').addEventListener('click', () => {{
+    zoom = Math.min(maxZoom, currentZoom() + 1);
+    Plotly.relayout(map, {{'mapbox.zoom': zoom}});
+  }});
+  document.getElementById('flymap-zoom-out').addEventListener('click', () => {{
+    zoom = Math.max(0, currentZoom() - 1);
+    Plotly.relayout(map, {{'mapbox.zoom': zoom}});
+  }});
+  document.getElementById('flymap-reset-view').addEventListener('click', () => {{
+    zoom = initialZoom;
+    Plotly.relayout(map, {{'mapbox.center': initialCenter, 'mapbox.zoom': initialZoom}});
+  }});
+}})();
+</script>
+"""
+        if "</body>" in html:
+            return html.replace("</body>", controls + "</body>", 1)
+        if "</html>" in html:
+            return html.replace("</html>", controls + "</html>", 1)
+        return html + controls
 
     @staticmethod
     def _render_cdn_html(
@@ -168,9 +231,19 @@ class HeatmapGenerator:
         }
         if map_style != "open-street-map" and access_token.strip():
             layout["mapbox"]["accesstoken"] = access_token.strip()
+        config = {
+            "responsive": True,
+            "modeBarButtonsToRemove": [
+                "zoomInMapbox", "zoomOutMapbox", "resetViewMapbox",
+                "zoomInMap", "zoomOutMap", "resetViewMap",
+            ],
+        }
         return (
-            '<!doctype html><meta charset="utf-8"><title>FlyMap · Perth demo</title>'
-            '<div id="map" style="height:100vh;width:100vw"></div>'
+            '<!doctype html><html><head><meta charset="utf-8"><title>FlyMap · Reports by location</title>'
+            '<style>html,body{margin:0;width:100%;height:100%;overflow:hidden}</style></head><body>'
+            '<div id="flymap-map" style="height:100vh;width:100vw"></div>'
             '<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>'
-            f'<script>Plotly.newPlot("map",{json.dumps([trace, halos, points])},{json.dumps(layout)},{{responsive:true}})</script>'
+            f'<script>Plotly.newPlot("flymap-map",{json.dumps([trace, halos, points])},{json.dumps(layout)},{json.dumps(config)})</script>'
+            + HeatmapGenerator._add_zoom_controls("", center, zoom)
+            + '</body></html>'
         )

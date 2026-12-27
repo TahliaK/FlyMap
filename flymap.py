@@ -573,8 +573,11 @@ class FlyMapApp(tk.Tk):
             webbrowser.open(preview_url)
             self.status.set(f"Previewing {record_count} temporary Mapbox results in memory; no coordinate files were saved.")
         elif data_path and map_path:
-            webbrowser.open(map_path.as_uri())
-            self.status.set(f"Mapped {record_count} records. Data: {data_path.name}; map: {map_path.name}.")
+            preview_url = self.preview_server.open_file(map_path)
+            webbrowser.open(preview_url)
+            self.status.set(
+                f"Mapped {record_count} records. Data: {data_path.name}; map: {map_path.name}."
+            )
 
     def _map_failed(self, error: str) -> None:
         self.status.set("Map creation failed.")
