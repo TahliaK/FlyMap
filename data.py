@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import csv
+from collections.abc import Callable
+from datetime import date, datetime
 import re
 from pathlib import Path
 
@@ -29,6 +31,71 @@ class DataHandler:
     @property
     def row_count(self) -> int:
         return len(self._rows)
+
+    @staticmethod
+    def _parse_source_date(date_text: str) -> date | None:
+        date_text = (date_text or "").strip()
+        if not date_text:
+            return None
+        for date_format in (
+            "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M",
+            "%Y-%m-%d", "%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M", "%d/%m/%Y",
+            "%d-%m-%Y %H:%M", "%d-%m-%Y", "%b %d %Y %H:%M", "%b %d %Y",
+            "%b %d, %Y", "%B %d %Y", "%d %b %Y", "%d %B %Y",
+        ):
+            try:
+                return datetime.strptime(date_text, date_format).date()
+            except ValueError:
+                continue
+        try:
+            return datetime.fromisoformat(date_text).date()
+        except ValueError:
+            return None
+
+    @staticmethod
+    def _display_date(date_text: str) -> str:
+        parsed = DataHandler._parse_source_date(date_text)
+        if parsed is None:
+            return (date_text or "").strip()
+        return f"{parsed.day} {parsed.strftime('%b %y')}"
+
+    @staticmethod
+    def _parse_filter_date(value: str) -> date | None:
+        value = value.strip()
+        if not value:
+            return None
+        try:
+            return date.fromisoformat(value)
+        except ValueError as exc:
+            raise ValueError("Enter filter dates in YYYY-MM-DD format.") from exc
+
+    def filter_rows_by_date(
+        self,
+        rows: list[dict[str, str]],
+        date_column: str,
+        start_value: str = "",
+        end_value: str = "",
+    ) -> list[dict[str, str]]:
+        """Filter report rows by an inclusive date range."""
+        start = self._parse_filter_date(start_value)
+        end = self._parse_filter_date(end_value)
+        if start and end and start > end:
+            raise ValueError("The start of the time filter must be before its end.")
+        if start is None and end is None:
+            return rows
+        if date_column not in self._headers:
+            raise ValueError("Choose a date column before applying a time filter.")
+        filtered = []
+        for row in rows:
+            row_date = self._parse_source_date(row.get(date_column, ""))
+            if row_date is None:
+                continue
+            if start is not None and row_date < start:
+                continue
+            if end is not None and row_date > end:
+                continue
+            filtered.append(row)
+        return filtered
 
     def read_csv(self, path: str | Path) -> None:
         """Load UTF-8/UTF-16 CSV or TSV exports, including the supplied sample."""
@@ -70,6 +137,9 @@ class DataHandler:
         latitude_column: str,
         longitude_column: str,
         severity_column: str | None = None,
+        rows: list[dict[str, str]] | None = None,
+        progress_callback: Callable[[int, int], None] | None = None,
+        date_column: str | None = None,
     ) -> list[dict[str, str]]:
         """Build map data from existing coordinate columns."""
         if not self._rows:
@@ -79,23 +149,36 @@ class DataHandler:
                 raise ValueError(f"Unknown coordinate column: {column}")
         if severity_column and severity_column not in self._headers:
             raise ValueError(f"Unknown severity column: {severity_column}")
+        if date_column and date_column not in self._headers:
+            raise ValueError(f"Unknown date column: {date_column}")
 
         result = []
-        for index, source_row in enumerate(self._rows, start=1):
+        source_rows = self._rows if rows is None else rows
+        total = len(source_rows)
+        for index, source_row in enumerate(source_rows, start=1):
             try:
                 latitude = float(source_row.get(latitude_column, ""))
                 longitude = float(source_row.get(longitude_column, ""))
             except (TypeError, ValueError):
+                if progress_callback:
+                    progress_callback(index, total)
                 continue
             if not -90 <= latitude <= 90 or not -180 <= longitude <= 180:
+                if progress_callback:
+                    progress_callback(index, total)
                 continue
-            result.append({
+            result_row = {
                 "record_id": f"ROW-{index:05d}",
                 "severity": f"{self._numeric_severity(source_row.get(severity_column, '1')):g}" if severity_column else "1",
                 "latitude": f"{latitude:.6f}",
                 "longitude": f"{longitude:.6f}",
                 "coordinate_type": "source_columns",
-            })
+            }
+            if date_column:
+                result_row["report_date"] = self._display_date(source_row.get(date_column, ""))
+            result.append(result_row)
+            if progress_callback:
+                progress_callback(index, total)
         if not result:
             raise ValueError("No rows contained valid latitude/longitude values.")
         return result

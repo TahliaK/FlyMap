@@ -6,6 +6,15 @@ import json
 import math
 from pathlib import Path
 
+HEAT_RADIUS = 22
+HEAT_COLORSCALE = [
+    [0.0, "rgba(35,85,255,0.18)"],
+    [0.15, "rgba(0,190,255,0.62)"],
+    [0.4, "rgba(0,210,135,0.78)"],
+    [0.7, "rgba(255,224,0,0.9)"],
+    [1.0, "rgba(255,48,42,0.98)"],
+]
+
 
 class HeatmapGenerator:
     """Creates an interactive Plotly density map as a standalone HTML file."""
@@ -74,17 +83,29 @@ class HeatmapGenerator:
             lat="latitude",
             lon="longitude",
             z="severity",
-            radius=14,
+            radius=HEAT_RADIUS,
             mapbox_style=map_style,
-            color_continuous_scale=[
-                [0.0, "rgba(49,54,149,0)"],
-                [0.25, "rgba(69,117,180,0.28)"],
-                [0.5, "rgba(65,182,196,0.52)"],
-                [0.75, "rgba(253,174,97,0.78)"],
-                [1.0, "rgba(215,48,39,0.95)"],
-            ],
+            color_continuous_scale=HEAT_COLORSCALE,
             title="Reports by location",
             hover_data={"record_id": True, "severity": True, "latitude": False, "longitude": False},
+        )
+        figure.add_scattermapbox(
+            lat=frame["latitude"],
+            lon=frame["longitude"],
+            mode="markers",
+            marker={"size": 12, "color": "#ffffff", "opacity": 0.98},
+            hoverinfo="skip",
+            showlegend=False,
+        )
+        figure.add_scattermapbox(
+            lat=frame["latitude"],
+            lon=frame["longitude"],
+            mode="markers",
+            marker={"size": 7, "color": "#32118f", "opacity": 0.98},
+            customdata=frame[["record_id", "severity"]],
+            hovertemplate="%{customdata[0]}<br>Severity %{customdata[1]}<extra></extra>",
+            name="Reports",
+            showlegend=False,
         )
         mapbox_layout = {"center": center, "zoom": zoom}
         if map_style != "open-street-map" and access_token.strip():
@@ -109,15 +130,28 @@ class HeatmapGenerator:
             "z": [float(row["severity"]) for row in rows],
             "text": [f"{row['record_id']} · severity {row['severity']}" for row in rows],
             "hovertemplate": "%{text}<extra></extra>",
-            "radius": 14,
-            "colorscale": [
-                [0.0, "rgba(49,54,149,0)"],
-                [0.25, "rgba(69,117,180,0.28)"],
-                [0.5, "rgba(65,182,196,0.52)"],
-                [0.75, "rgba(253,174,97,0.78)"],
-                [1.0, "rgba(215,48,39,0.95)"],
-            ],
+            "radius": HEAT_RADIUS,
+            "colorscale": HEAT_COLORSCALE,
             "showscale": False,
+        }
+        points = {
+            "type": "scattermapbox",
+            "lat": [float(row["latitude"]) for row in rows],
+            "lon": [float(row["longitude"]) for row in rows],
+            "mode": "markers",
+            "marker": {"size": 7, "color": "#32118f", "opacity": 0.98},
+            "customdata": [[row["record_id"], row["severity"]] for row in rows],
+            "hovertemplate": "%{customdata[0]}<br>Severity %{customdata[1]}<extra></extra>",
+            "showlegend": False,
+        }
+        halos = {
+            "type": "scattermapbox",
+            "lat": [float(row["latitude"]) for row in rows],
+            "lon": [float(row["longitude"]) for row in rows],
+            "mode": "markers",
+            "marker": {"size": 12, "color": "#ffffff", "opacity": 0.98},
+            "hoverinfo": "skip",
+            "showlegend": False,
         }
         layout = {
             "title": "Reports by location",
@@ -130,5 +164,5 @@ class HeatmapGenerator:
             '<!doctype html><meta charset="utf-8"><title>FlyMap · Perth demo</title>'
             '<div id="map" style="height:100vh;width:100vw"></div>'
             '<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>'
-            f'<script>Plotly.newPlot("map",{json.dumps([trace])},{json.dumps(layout)},{{responsive:true}})</script>'
+            f'<script>Plotly.newPlot("map",{json.dumps([trace, halos, points])},{json.dumps(layout)},{{responsive:true}})</script>'
         )
