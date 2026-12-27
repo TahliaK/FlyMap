@@ -78,6 +78,8 @@ class HeatmapGenerator:
         frame["latitude"] = pd.to_numeric(frame["latitude"])
         frame["longitude"] = pd.to_numeric(frame["longitude"])
         frame["severity"] = pd.to_numeric(frame["severity"], errors="coerce").fillna(1)
+        frame["map_label"] = frame.get("report_date", frame["record_id"])
+        frame["map_label"] = frame["map_label"].fillna("").replace("", frame["record_id"])
         figure = px.density_mapbox(
             frame,
             lat="latitude",
@@ -87,7 +89,7 @@ class HeatmapGenerator:
             mapbox_style=map_style,
             color_continuous_scale=HEAT_COLORSCALE,
             title="Reports by location",
-            hover_data={"record_id": True, "severity": True, "latitude": False, "longitude": False},
+            hover_data={"map_label": True, "severity": True, "latitude": False, "longitude": False},
         )
         figure.add_scattermapbox(
             lat=frame["latitude"],
@@ -102,7 +104,7 @@ class HeatmapGenerator:
             lon=frame["longitude"],
             mode="markers",
             marker={"size": 7, "color": "#32118f", "opacity": 0.98},
-            customdata=frame[["record_id", "severity"]],
+            customdata=frame[["map_label", "severity"]],
             hovertemplate="%{customdata[0]}<br>Severity %{customdata[1]}<extra></extra>",
             name="Reports",
             showlegend=False,
@@ -128,7 +130,7 @@ class HeatmapGenerator:
             "lat": [float(row["latitude"]) for row in rows],
             "lon": [float(row["longitude"]) for row in rows],
             "z": [float(row["severity"]) for row in rows],
-            "text": [f"{row['record_id']} · severity {row['severity']}" for row in rows],
+            "text": [f"{row.get('report_date') or row['record_id']} · Severity {row['severity']}" for row in rows],
             "hovertemplate": "%{text}<extra></extra>",
             "radius": HEAT_RADIUS,
             "colorscale": HEAT_COLORSCALE,
@@ -140,7 +142,7 @@ class HeatmapGenerator:
             "lon": [float(row["longitude"]) for row in rows],
             "mode": "markers",
             "marker": {"size": 7, "color": "#32118f", "opacity": 0.98},
-            "customdata": [[row["record_id"], row["severity"]] for row in rows],
+            "customdata": [[row.get("report_date") or row["record_id"], row["severity"]] for row in rows],
             "hovertemplate": "%{customdata[0]}<br>Severity %{customdata[1]}<extra></extra>",
             "showlegend": False,
         }

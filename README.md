@@ -13,7 +13,7 @@ Choose a CSV/TSV export, select the severity column, then select existing coordi
 
 The GUI shows only the location controls for the selected source. Address lookup includes state/region and country selectors, defaulting to Western Australia and Australia. Choosing Nominatim shows its domain and 1.1 second request-delay note; choosing Mapbox shows its token and temporary-preview information. Mapbox address lookup filters the style list to Mapbox styles. Coordinate and Nominatim flows can use OpenStreetMap or a Mapbox style. The token is also shown when a Mapbox basemap is selected because that style requires it.
 
-The optional date range filters source rows before coordinate extraction or address lookup. Choose the date column, then enter an inclusive start and/or end date in `YYYY-MM-DD` format. With address lookup selected, only rows in that date range are sent to the geocoder.
+The optional date range filters source rows before coordinate extraction or address lookup. Choose the date column, then enter an inclusive start and/or end date in `YYYY-MM-DD` format. With address lookup selected, only rows in that date range are sent to the geocoder. When a date column is selected, point hover labels show that report date and severity.
 
 Processing status shows entries processed and remaining. Nominatim displays a minimum wait estimate based on the number of distinct addresses in the selected date range; network response time is additional. Nominatim maps are saved to local files for faster later display. Mapbox geocoded previews are memory-only and their coordinates are not saved.
 
