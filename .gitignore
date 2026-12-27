@@ -1,0 +1,11 @@
+# created by virtualenv automatically
+__pycache__/
+bin/
+include/
+lib/
+output/
+sampleData/
+share/
+CACHEDIR.TAG
+pyvenv.cfg
+.DS_STORE
