@@ -1,3 +1,5 @@
+import calendar
+from datetime import date
 import tkinter as tk
 from tkinter import ttk, filedialog
 
@@ -40,29 +42,45 @@ class FileUploadFrame(tk.Frame):
 
         #Date
         self.useDateFilter = tk.BooleanVar(value=False)
-        self.from_date = None
-        self.to_date = None
 
-        self.dateFilterCheckbox = ttk.Checkbutton(outer, text="Filter by date", variable=self.useDateFilter, command=self._onFilterToggle)
-        self.dateFilterCheckbox.pack(pady=20)
+        self.dateFilterCheckbox = ttk.Checkbutton(outer, text="Filter by date", variable=self.useDateFilter, state="disabled", command=self._onFilterToggle)
+        self.dateFilterCheckbox.pack(pady=20, anchor="w")
 
         inner = ttk.Frame(outer, borderwidth=2, relief="ridge")
         ttk.Label(inner, text="(Optional) Filter by date", font=("Arial", 10)).pack(pady=5, padx=10, anchor="w")
+
+        self.date_column_name = tk.StringVar()
+        date_column_row = ttk.Frame(inner)
+        date_column_row.pack(fill="x", padx=20, pady=(4, 8))
+        ttk.Label(date_column_row, text="Date column").pack(side="left", padx=(0, 8))
+        self.date_column_picker = ttk.Combobox(
+            date_column_row,
+            textvariable=self.date_column_name,
+            state="disabled",
+            width=40,
+        )
+        self.date_column_picker.pack(side="left")
         
         from_row = ttk.Frame(inner)
         from_row.pack(fill='x', padx=20)
         ttk.Label(from_row, text="From", font=("Arial", 8)).pack(pady=5, side="left")
-        from_selector = MonthYearPicker(from_row, start_year=2015, command=self._setFromDate)
+        from_selector = MonthYearPicker(from_row, start_year=2020, command=self._on_filter)
         from_selector.pack(side="left")
+        self.from_selector = from_selector
 
         to_row = ttk.Frame(inner)
         to_row.pack(fill='x', padx=20)
         ttk.Label(to_row, text="To", font=("Arial", 8)).pack(pady=5, side="left")
-        to_selector = MonthYearPicker(to_row, start_year=2015, command=self._setToDate)
+        to_selector = MonthYearPicker(to_row, start_year=2020, command=self._on_filter)
         to_selector.pack(side="left")
+        self.to_selector = to_selector
 
         #inner.pack(fill="x", pady=20)
         self.dateFilterFrame = inner
+
+        # Estimate number of entries
+        self.nEntries = ttk.Label(outer, text="", font=("Arial", 10))
+        self.nEntries.pack(pady=5, padx=10, anchor="w")
 
         # End page
         ttk.Button(outer, text="NextPage", command=lambda: self.nextPage()).pack(pady=20, anchor="w")
@@ -91,7 +109,8 @@ class FileUploadFrame(tk.Frame):
                 self._uploadStatus.configure(text=f"Error: {str(exc)}")
 
             self._fillSeverityHeaders()
-            self.dateFilterFrame.pack(fill="x", pady=20, after=self.severity_column_picker)
+            self.dateFilterCheckbox.configure(state="enabled")
+            self.nEntries.configure(text=f"Number of entries: {self.data_handler.row_count}")
 
     def _onFilterToggle(self):
         if(self.useDateFilter.get()):
@@ -99,11 +118,28 @@ class FileUploadFrame(tk.Frame):
         else:
             self.dateFilterFrame.pack_forget()
 
-    def _setToDate(self, to_date):
-        self.to_date = to_date
+    def _on_filter(self, *_args):
+        rows = self.data_handler.rows
 
-    def _setFromDate(self, from_date):
-        self.from_date = from_date
+        if self.useDateFilter.get():
+            from_month, from_year = self.from_selector.get()
+            to_month, to_year = self.to_selector.get()
+
+            start = date(from_year, from_month, 1).isoformat()
+            end = date(
+                to_year,
+                to_month,
+                calendar.monthrange(to_year, to_month)[1],
+            ).isoformat()
+
+            rows = self.data_handler.filter_rows_by_date(
+                rows,
+                self.date_column_name.get(),
+                start,
+                end,
+            )
+
+        self.nEntries.config(text=f"Number of entries: {len(rows)}")
 
     def _fillSeverityHeaders(self):
         self.severity_column_picker.configure(state="readonly")
@@ -111,3 +147,7 @@ class FileUploadFrame(tk.Frame):
         self.severity_column_picker["values"] = self.data_handler.headers
         default_column = next((header for header in headers if "sev" in header.lower()), headers[0])
         self.severity_column_name.set(default_column)
+        self.date_column_picker.configure(state="readonly")
+        self.date_column_picker["values"] = headers
+        default_date_column = next((header for header in headers if "date" in header.lower()), "")
+        self.date_column_name.set(default_date_column)
