@@ -98,7 +98,7 @@ class FileUploadFrame(tk.Frame):
         ).isoformat()
 
         return {
-            "filepath": filepath, #string
+            "filepath": self.filepath, #string
             "useDateFilter": self.useDateFilter.get(), #true/false
             "dateFrom": start,  #date obj
             "dateTo": end       #date obj
@@ -119,10 +119,10 @@ class FileUploadFrame(tk.Frame):
         )
 
         if self.filepath:
-            self._uploadStatus.config(text=f"{filepath}")
+            self._uploadStatus.config(text=f"{self.filepath}")
 
             try:
-                self.data_handler.read_csv(filepath)
+                self.data_handler.read_csv(self.filepath)
             except Exception as exc:
                 self._uploadStatus.configure(text=f"Error: {str(exc)}")
 

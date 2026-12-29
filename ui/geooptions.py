@@ -93,12 +93,39 @@ class GeoOptionsFrame(tk.Frame):
             width=16,
         )
         self.geocoder_picker.pack(side="left", padx=8)
+        self.geocoder_picker.bind("<<ComboboxSelected>>", self._update_visible_options)
+
         self.nominatim_row = ttk.Frame(self.address_frame)
         self.nominatim_row.pack(fill="x", pady=(8, 0))
         ttk.Label(self.nominatim_row, text="Nominatim domain").pack(side="left")
         self.nominatim_domain = ttk.Entry(self.nominatim_row, width=40)
         self.nominatim_domain.pack(side="left", padx=8)
-        self.geocoder_picker.bind("<<ComboboxSelected>>", self._update_visible_options)
+
+        self.address_load_btn = ttk.Button(
+            self.address_frame,
+            text="Lookup addresses",
+            command=self.load_addresses,
+        )
+        self.address_load_btn.pack(anchor="w", pady=8)
+
+        self.address_loading_frame = ttk.Frame(self.address_frame)
+        self.address_loading_bar = ttk.Progressbar(self.address_loading_frame, mode="determinate", maximum=self.data_handler.row_count, length=220)
+        self.address_loading_bar.pack(side="left")
+        self.address_loading_count = ttk.Label(self.address_loading_frame, text="? of ?")
+        self.address_loading_count.pack(side="left")
+
+
+    def load_addresses(self):
+        self.address_loading_bar.configure(maximum=self.data_handler.row_count)
+        self.display_address_loading()
+        self.update_address_loading(5)
+
+    def display_address_loading(self):
+        self.address_loading_frame.pack(after=self.address_load_btn, fill="x")
+
+    def update_address_loading(self, totalSoFar):
+        self.address_loading_bar["value"] = totalSoFar
+        self.address_loading_count.configure(text=f"{totalSoFar} of {self.data_handler.row_count}")
 
     def refresh_columns(self):
         headers = self.data_handler.headers if self.data_handler else []
@@ -127,11 +154,12 @@ class GeoOptionsFrame(tk.Frame):
     def _update_visible_options(self, _event=None):
         self.coordinate_frame.pack_forget()
         self.address_frame.pack_forget()
+        self.address_loading_frame.pack_forget()
         if self.location_mode.get() == self.LOCATION_MODES[0]:
             self.coordinate_frame.pack(fill="x", pady=(12, 0))
         else:
             self.address_frame.pack(fill="x", pady=(12, 0))
             if self.geocoder.get() == "Nominatim":
-                self.nominatim_row.pack(fill="x", pady=(8, 0))
+                self.nominatim_row.pack(fill="x", pady=(8, 0), before=self.address_load_btn)
             else:
                 self.nominatim_row.pack_forget()
