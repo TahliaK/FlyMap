@@ -1,13 +1,113 @@
 import tkinter as tk
-from tkinter import ttk
+from tkinter import ttk, filedialog
+
+from .monthyearpicker import MonthYearPicker
 
 class FileUploadFrame(tk.Frame):
 
-    def __init__(self, parent, controller):
+    def __init__(self, parent, controller, data_handler=None):
         super().__init__(parent)
+
+        if(data_handler == None):
+            raise Error("Didn't set up FileUploadFame dataHandler")
+        self.data_handler = data_handler
+
         self._controller = controller
-        ttk.Label(self, text="FileUploadFrame", font=("Arial",18)).pack(pady=20)
-        ttk.Button(self, text="NextPage", command=lambda: self.nextPage()).pack(pady=5)
-    
+        outer = ttk.Frame(self, padding=24)
+
+        ttk.Label(outer, 
+            text="Select your list of pest sightings", 
+            font=("Arial",14)
+            ).pack(pady=20, anchor="w")
+
+
+        row = ttk.Frame(outer)
+        row.pack(fill='x')
+
+        # Upload file
+        self._uploadBtn = ttk.Button(row, text="Choose file", command=self.selectFile)
+        self._uploadBtn.pack(pady=10, side="left")
+        self._uploadStatus = ttk.Label(row, text="No files selected", wraplength=350)
+        self._uploadStatus.pack(side="left", padx=20)
+
+
+        # Select severity
+        self.severity_column_name = tk.StringVar()
+        ttk.Label(outer, text="Severity column (used to weight the heatmap)").pack(anchor="w", pady=(18, 5))
+        self.severity_column_picker = ttk.Combobox(outer, textvariable=self.severity_column_name, state="disabled", width=55)
+        self.severity_column_picker.pack(anchor="w")
+
+
+        #Date
+        self.useDateFilter = tk.BooleanVar(value=False)
+        self.from_date = None
+        self.to_date = None
+
+        self.dateFilterCheckbox = ttk.Checkbutton(outer, text="Filter by date", variable=self.useDateFilter, command=self._onFilterToggle)
+        self.dateFilterCheckbox.pack(pady=20)
+
+        inner = ttk.Frame(outer, borderwidth=2, relief="ridge")
+        ttk.Label(inner, text="(Optional) Filter by date", font=("Arial", 10)).pack(pady=5, padx=10, anchor="w")
+        
+        from_row = ttk.Frame(inner)
+        from_row.pack(fill='x', padx=20)
+        ttk.Label(from_row, text="From", font=("Arial", 8)).pack(pady=5, side="left")
+        from_selector = MonthYearPicker(from_row, start_year=2015, command=self._setFromDate)
+        from_selector.pack(side="left")
+
+        to_row = ttk.Frame(inner)
+        to_row.pack(fill='x', padx=20)
+        ttk.Label(to_row, text="To", font=("Arial", 8)).pack(pady=5, side="left")
+        to_selector = MonthYearPicker(to_row, start_year=2015, command=self._setToDate)
+        to_selector.pack(side="left")
+
+        #inner.pack(fill="x", pady=20)
+        self.dateFilterFrame = inner
+
+        # End page
+        ttk.Button(outer, text="NextPage", command=lambda: self.nextPage()).pack(pady=20, anchor="w")
+        outer.pack(side="left", fill="both", expand=True)
+
     def nextPage(self):
         self._controller.openGeoPage()
+
+    def selectFile(self):
+        filetypes = (
+            ("CSV file", "*.csv *.tsv *txt"),
+            ("All files", "*.*")
+        )
+
+        filepath = filedialog.askopenfilename(
+            title="Select a file to upload",
+            filetypes=filetypes
+        )
+
+        if filepath:
+            self._uploadStatus.config(text=f"{filepath}")
+
+            try:
+                self.data_handler.read_csv(filepath)
+            except Exception as exc:
+                self._uploadStatus.configure(text=f"Error: {str(exc)}")
+
+            self._fillSeverityHeaders()
+            self.dateFilterFrame.pack(fill="x", pady=20, after=self.severity_column_picker)
+
+    def _onFilterToggle(self):
+        if(self.useDateFilter.get()):
+            self.dateFilterFrame.pack(fill="x", pady=20, after=self.dateFilterCheckbox)
+        else:
+            self.dateFilterFrame.pack_forget()
+
+    def _setToDate(self, to_date):
+        self.to_date = to_date
+
+    def _setFromDate(self, from_date):
+        self.from_date = from_date
+
+    def _fillSeverityHeaders(self):
+        self.severity_column_picker.configure(state="readonly")
+        headers = self.data_handler.headers
+        self.severity_column_picker["values"] = self.data_handler.headers
+        default_column = next((header for header in headers if "sev" in header.lower()), headers[0])
+        self.severity_column_name.set(default_column)

@@ -3,7 +3,7 @@ from tkinter import ttk
 
 class GeoOptionsFrame(tk.Frame):
 
-    def __init__(self, parent, controller):
+    def __init__(self, parent, controller, data_handler=None):
         super().__init__(parent)
         self._controller = controller
         ttk.Label(self, text="GeoOptionsFrame", font=("Arial",18)).pack(pady=20)

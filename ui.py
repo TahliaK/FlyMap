@@ -13,11 +13,18 @@ from tkinter import filedialog, messagebox, ttk
 from ui.fileuploads import FileUploadFrame
 from ui.geooptions import GeoOptionsFrame
 
+from data import DataHandler
+from file import FileHandler
+
 class FlyMapUi(tk.Tk):
 
     def __init__(self):
         self.ERROR_DIALOG_MAX_CHARS = 600
         self.COUNTRIES = {c.name: c.alpha_2 for c in pycountry.countries}
+
+        self.file_handler = FileHandler()
+        self.data_handler = DataHandler(self.file_handler)
+
         super().__init__()
         self.title("FlyMap")
         self.geometry("820x700")
@@ -35,7 +42,7 @@ class FlyMapUi(tk.Tk):
 
         for PageClass in {FileUploadFrame, GeoOptionsFrame}:
             page_name = PageClass.__name__
-            frame = PageClass(parent=container, controller=self)
+            frame = PageClass(parent=container, controller=self, data_handler=self.data_handler)
             self._pages[page_name] = frame
             frame.grid(row=0, column=0, sticky="nsew")
 
