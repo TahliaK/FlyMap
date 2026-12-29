@@ -86,6 +86,24 @@ class FileUploadFrame(tk.Frame):
         self.nextBtn.pack(pady=20, anchor="w")
         outer.pack(side="left", fill="both", expand=True)
 
+    def getSettings(self):
+        from_month, from_year = self.from_selector.get()
+        to_month, to_year = self.to_selector.get()
+
+        start = date(from_year, from_month, 1).isoformat()
+        end = date(
+            to_year,
+            to_month,
+            calendar.monthrange(to_year, to_month)[1],
+        ).isoformat()
+
+        return {
+            "filepath": filepath, #string
+            "useDateFilter": self.useDateFilter.get(), #true/false
+            "dateFrom": start,  #date obj
+            "dateTo": end       #date obj
+        }
+
     def nextPage(self):
         self._controller.openGeoPage()
 
@@ -95,12 +113,12 @@ class FileUploadFrame(tk.Frame):
             ("All files", "*.*")
         )
 
-        filepath = filedialog.askopenfilename(
+        self.filepath = filedialog.askopenfilename(
             title="Select a file to upload",
             filetypes=filetypes
         )
 
-        if filepath:
+        if self.filepath:
             self._uploadStatus.config(text=f"{filepath}")
 
             try:

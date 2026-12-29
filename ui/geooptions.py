@@ -108,6 +108,18 @@ class GeoOptionsFrame(tk.Frame):
         self.longitude_column.set(self._find_header(headers, "lon", "lng", "long"))
         self.address_column.set(self._find_header(headers, "address", "location"))
 
+    def getSettings(self):
+        return {
+            "locationMode": self.location_mode.get(),  # "Use latitude / longitude columns" or "Geocode an address column"
+            "latitudeColumn": self.latitude_column.get(),  # source CSV/TSV column name
+            "longitudeColumn": self.longitude_column.get(),  # source CSV/TSV column name
+            "addressColumn": self.address_column.get(),  # source CSV/TSV column name
+            "state": self.state.get(),  # state or region name, e.g. "Western Australia"
+            "country": self.country.get(),  # full country name, e.g. "Australia"
+            "geocoder": self.geocoder.get(),  # "Mapbox" or "Nominatim"
+            "nominatimDomain": self.nominatim_domain.get(),  # hostname or URL for the Nominatim service
+        }
+
     @staticmethod
     def _find_header(headers, *terms):
         return next((header for header in headers if any(term in header.lower() for term in terms)), "")
