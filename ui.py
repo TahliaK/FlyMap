@@ -52,6 +52,7 @@ class FlyMapUi(tk.Tk):
         self._pages["FileUploadFrame"].tkraise();
 
     def openGeoPage(self):
+        self._pages["GeoOptionsFrame"].refresh_columns()
         self._pages["GeoOptionsFrame"].tkraise();
 
     

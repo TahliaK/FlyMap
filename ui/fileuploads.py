@@ -46,8 +46,7 @@ class FileUploadFrame(tk.Frame):
         self.dateFilterCheckbox = ttk.Checkbutton(outer, text="Filter by date", variable=self.useDateFilter, state="disabled", command=self._onFilterToggle)
         self.dateFilterCheckbox.pack(pady=20, anchor="w")
 
-        inner = ttk.Frame(outer, borderwidth=2, relief="ridge")
-        ttk.Label(inner, text="(Optional) Filter by date", font=("Arial", 10)).pack(pady=5, padx=10, anchor="w")
+        inner = ttk.LabelFrame(outer, text="Filter by date", padding=10)
 
         self.date_column_name = tk.StringVar()
         date_column_row = ttk.Frame(inner)
@@ -83,7 +82,8 @@ class FileUploadFrame(tk.Frame):
         self.nEntries.pack(pady=5, padx=10, anchor="w")
 
         # End page
-        ttk.Button(outer, text="NextPage", command=lambda: self.nextPage()).pack(pady=20, anchor="w")
+        self.nextBtn = ttk.Button(outer, text="Next", state="disabled", command=lambda: self.nextPage())
+        self.nextBtn.pack(pady=20, anchor="w")
         outer.pack(side="left", fill="both", expand=True)
 
     def nextPage(self):
@@ -111,6 +111,7 @@ class FileUploadFrame(tk.Frame):
             self._fillSeverityHeaders()
             self.dateFilterCheckbox.configure(state="enabled")
             self.nEntries.configure(text=f"Number of entries: {self.data_handler.row_count}")
+            self.nextBtn.configure(state="enabled")
 
     def _onFilterToggle(self):
         if(self.useDateFilter.get()):
