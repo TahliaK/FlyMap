@@ -5,9 +5,6 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-import pycountry
-
-from location import LocationGenerator
 from plotter import HeatmapGenerator
 from preview import MemoryMapPreview
 from ui.infotooltip import InfoTooltip
@@ -149,9 +146,20 @@ class DataAnalysisFrame(ttk.Frame):
             return
         geo = geo_page.getSettings()
         upload = upload_page.getSettings()
+        if (
+            geo["locationMode"] == "Geocode an address column"
+            and not geo_page._lookup_is_current()
+        ):
+            messagebox.showinfo(
+                "Look up addresses first",
+                "Complete the address lookup on the location page before creating the heatmap.",
+                parent=self,
+            )
+            return
         token = self.mapbox_access_token.get().strip() or geo.get("mapboxAccessToken", "").strip()
         options = {
             "geo": geo,
+            "geocoded_locations": list(geo_page.generated_locations),
             "severity": upload.get("severityColumn", ""),
             "date_column": upload.get("dateColumn", ""),
             "filter_dates": upload.get("useDateFilter", False),
@@ -179,18 +187,11 @@ class DataAnalysisFrame(ttk.Frame):
                     rows=source_rows, date_column=options["date_column"] or None,
                 )
             else:
-                country = pycountry.countries.get(name=geo["country"])
-                if country is None:
-                    raise ValueError(f"Could not determine a country code for {geo['country']}.")
-                generator = LocationGenerator(
-                    geo["geocoder"], nominatim_domain=geo["nominatimDomain"],
-                    mapbox_access_token=options["token"], state=geo["state"],
-                    country=geo["country"], country_code=country.alpha_2,
-                )
-                rows = generator.generate(
-                    source_rows, geo["addressColumn"], severity_column=options["severity"] or None,
-                    date_column=options["date_column"] or None,
-                )
+                # The address lookup already applies the active date filter;
+                # these coordinates correspond only to the filtered source rows.
+                rows = [dict(location) for location in options["geocoded_locations"]]
+                if not rows:
+                    raise ValueError("No looked-up locations are available for the selected date range.")
             self._attach_weather(rows)
             title = "Reports by location"
             if options["filter_dates"] and options["date_column"]:
@@ -231,8 +232,8 @@ class DataAnalysisFrame(ttk.Frame):
                 continue
             row["minimum_temperature"] = weather.minimum_temperature
             row["maximum_temperature"] = weather.maximum_temperature
-            row["wind_direction"] = weather.wind_direction_3pm
-            row["wind_speed"] = weather.wind_speed_3pm
+            row["wind_direction"] = weather.wind_direction_9am
+            row["wind_speed"] = weather.wind_speed_9am
 
     def _selected_map_style(self):
         return {

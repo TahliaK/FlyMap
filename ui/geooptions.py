@@ -176,6 +176,24 @@ class GeoOptionsFrame(tk.Frame):
             return
 
         rows = self.data_handler.rows
+        if settings["useDateFilter"]:
+            try:
+                rows = self.data_handler.filter_rows_by_date(
+                    rows,
+                    settings["dateColumn"],
+                    settings["dateFrom"],
+                    settings["dateTo"],
+                )
+            except ValueError as exc:
+                messagebox.showerror("Invalid date filter", str(exc), parent=self)
+                return
+            if not rows:
+                messagebox.showinfo(
+                    "No rows in date range",
+                    "No report rows match the selected date range.",
+                    parent=self,
+                )
+                return
         self._address_lookup_complete = False
         self.generated_locations = []
         self._geocoded_source_rows = []
@@ -324,6 +342,9 @@ class GeoOptionsFrame(tk.Frame):
         upload_settings = self._controller._pages["FileUploadFrame"].getSettings()
         settings["severityColumn"] = upload_settings["severityColumn"]
         settings["dateColumn"] = upload_settings["dateColumn"]
+        settings["useDateFilter"] = upload_settings["useDateFilter"]
+        settings["dateFrom"] = upload_settings["dateFrom"] if upload_settings["useDateFilter"] else ""
+        settings["dateTo"] = upload_settings["dateTo"] if upload_settings["useDateFilter"] else ""
         return settings
 
     @staticmethod
