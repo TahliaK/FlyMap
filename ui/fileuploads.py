@@ -99,6 +99,8 @@ class FileUploadFrame(tk.Frame):
 
         return {
             "filepath": self.filepath, #string
+            "severityColumn": self.severity_column_name.get(), #source column used for severity values
+            "dateColumn": self.date_column_name.get(), #source column used for record_datetime
             "useDateFilter": self.useDateFilter.get(), #true/false
             "dateFrom": start,  #date obj
             "dateTo": end       #date obj
@@ -125,6 +127,11 @@ class FileUploadFrame(tk.Frame):
                 self.data_handler.read_csv(self.filepath)
             except Exception as exc:
                 self._uploadStatus.configure(text=f"Error: {str(exc)}")
+                return
+
+            geo_page = self._controller._pages.get("GeoOptionsFrame")
+            if geo_page:
+                geo_page.refresh_columns(reset_results=True)
 
             self._fillSeverityHeaders()
             self.dateFilterCheckbox.configure(state="enabled")
