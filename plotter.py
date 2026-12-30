@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections import defaultdict
 from pathlib import Path
 
 HEAT_RADIUS = 22
@@ -18,6 +19,68 @@ HEAT_COLORSCALE = [
 
 class HeatmapGenerator:
     """Creates an interactive Plotly density map as a standalone HTML file."""
+
+    COMPASS_BEARINGS = {
+        "N": 0, "NNE": 22.5, "NE": 45, "ENE": 67.5,
+        "E": 90, "ESE": 112.5, "SE": 135, "SSE": 157.5,
+        "S": 180, "SSW": 202.5, "SW": 225, "WSW": 247.5,
+        "W": 270, "WNW": 292.5, "NW": 315, "NNW": 337.5,
+    }
+
+    @classmethod
+    def _wind_line_coordinates(cls, rows: list[dict[str, object]]):
+        """Return wind source lines whose lengths scale with 9am wind speed."""
+        latitudes = []
+        longitudes = []
+        earth_radius_km = 6371.0088
+        for row in rows:
+            direction = str(row.get("wind_direction") or "").strip().upper()
+            bearing = cls.COMPASS_BEARINGS.get(direction)
+            if bearing is None:
+                try:
+                    bearing = float(direction) % 360
+                except ValueError:
+                    continue
+            try:
+                speed = float(row.get("wind_speed"))
+                length_km = max(0.25, min(2.5, 0.25 + max(0.0, speed) * 0.05))
+            except (TypeError, ValueError):
+                length_km = 1.2
+            angular_distance = length_km / earth_radius_km
+            latitude = math.radians(float(row["latitude"]))
+            longitude = math.radians(float(row["longitude"]))
+            bearing_radians = math.radians(bearing)
+            end_latitude = math.asin(
+                math.sin(latitude) * math.cos(angular_distance)
+                + math.cos(latitude) * math.sin(angular_distance) * math.cos(bearing_radians)
+            )
+            end_longitude = longitude + math.atan2(
+                math.sin(bearing_radians) * math.sin(angular_distance) * math.cos(latitude),
+                math.cos(angular_distance) - math.sin(latitude) * math.sin(end_latitude),
+            )
+            latitudes.extend((float(row["latitude"]), math.degrees(end_latitude), None))
+            longitudes.extend((float(row["longitude"]), math.degrees(end_longitude), None))
+        return latitudes, longitudes
+
+    @staticmethod
+    def _hover_coordinates(rows: list[dict[str, object]], radius_m: float = 18.0):
+        """Separate hover targets for reports sharing the same coordinates."""
+        groups = defaultdict(list)
+        for index, row in enumerate(rows):
+            key = (float(row["latitude"]), float(row["longitude"]))
+            groups[key].append(index)
+        coordinates = [(float(row["latitude"]), float(row["longitude"])) for row in rows]
+        for (latitude, longitude), indexes in groups.items():
+            if len(indexes) < 2:
+                continue
+            for position, index in enumerate(indexes):
+                angle = 2 * math.pi * position / len(indexes)
+                north_offset = radius_m * math.cos(angle)
+                east_offset = radius_m * math.sin(angle)
+                shifted_latitude = latitude + north_offset / 111_320
+                shifted_longitude = longitude + east_offset / (111_320 * max(0.01, math.cos(math.radians(latitude))))
+                coordinates[index] = (shifted_latitude, shifted_longitude)
+        return coordinates
 
     @staticmethod
     def _hover_text(row: dict[str, object]) -> str:
@@ -48,7 +111,7 @@ class HeatmapGenerator:
                 wind_parts.append(f"{float(wind_speed):.1f} km/h")
             if present(wind_direction):
                 wind_parts.append(str(wind_direction))
-            lines.append("Wind " + " ".join(wind_parts))
+            lines.append("Wind (9am) " + " ".join(wind_parts))
         return "<br>".join(lines)
 
     @staticmethod
@@ -131,6 +194,18 @@ class HeatmapGenerator:
             title=title,
             hover_data={"hover_text": True, "latitude": False, "longitude": False},
         )
+        figure.data[0].update(hoverinfo="skip")
+        wind_latitudes, wind_longitudes = self._wind_line_coordinates(frame.to_dict("records"))
+        if wind_latitudes:
+            figure.add_scattermapbox(
+                lat=wind_latitudes,
+                lon=wind_longitudes,
+                mode="lines",
+                line={"width": 2, "color": "#202020"},
+                hoverinfo="skip",
+                showlegend=False,
+                name="Wind direction (9am)",
+            )
         figure.add_scattermapbox(
             lat=frame["latitude"],
             lon=frame["longitude"],
@@ -144,6 +219,15 @@ class HeatmapGenerator:
             lon=frame["longitude"],
             mode="markers",
             marker={"size": 7, "color": "#32118f", "opacity": 0.98},
+            hoverinfo="skip",
+            showlegend=False,
+        )
+        hover_coordinates = self._hover_coordinates(frame.to_dict("records"))
+        figure.add_scattermapbox(
+            lat=[coordinate[0] for coordinate in hover_coordinates],
+            lon=[coordinate[1] for coordinate in hover_coordinates],
+            mode="markers",
+            marker={"size": 18, "color": "#32118f", "opacity": 0.01},
             customdata=frame["hover_text"],
             hovertemplate="%{customdata}<extra></extra>",
             name="Reports",
@@ -234,20 +318,39 @@ class HeatmapGenerator:
             "lat": [float(row["latitude"]) for row in rows],
             "lon": [float(row["longitude"]) for row in rows],
             "z": [float(row["severity"]) for row in rows],
-            "text": [HeatmapGenerator._hover_text(row) for row in rows],
-            "hovertemplate": "%{text}<extra></extra>",
+            "hoverinfo": "skip",
             "radius": HEAT_RADIUS,
             "colorscale": HEAT_COLORSCALE,
             "showscale": False,
         }
+        hover_coordinates = HeatmapGenerator._hover_coordinates(rows)
         points = {
+            "type": "scattermapbox",
+            "lat": [coordinate[0] for coordinate in hover_coordinates],
+            "lon": [coordinate[1] for coordinate in hover_coordinates],
+            "mode": "markers",
+            "marker": {"size": 18, "color": "#32118f", "opacity": 0.01},
+            "customdata": [HeatmapGenerator._hover_text(row) for row in rows],
+            "hovertemplate": "%{customdata}<extra></extra>",
+            "showlegend": False,
+        }
+        visible_points = {
             "type": "scattermapbox",
             "lat": [float(row["latitude"]) for row in rows],
             "lon": [float(row["longitude"]) for row in rows],
             "mode": "markers",
             "marker": {"size": 7, "color": "#32118f", "opacity": 0.98},
-            "customdata": [HeatmapGenerator._hover_text(row) for row in rows],
-            "hovertemplate": "%{customdata}<extra></extra>",
+            "hoverinfo": "skip",
+            "showlegend": False,
+        }
+        wind_latitudes, wind_longitudes = HeatmapGenerator._wind_line_coordinates(rows)
+        wind_lines = {
+            "type": "scattermapbox",
+            "lat": wind_latitudes,
+            "lon": wind_longitudes,
+            "mode": "lines",
+            "line": {"width": 2, "color": "#202020"},
+            "hoverinfo": "skip",
             "showlegend": False,
         }
         halos = {
@@ -278,7 +381,7 @@ class HeatmapGenerator:
             '<style>html,body{margin:0;width:100%;height:100%;overflow:hidden}</style></head><body>'
             '<div id="flymap-map" style="height:100vh;width:100vw"></div>'
             '<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>'
-            f'<script>Plotly.newPlot("flymap-map",{json.dumps([trace, halos, points])},{json.dumps(layout)},{json.dumps(config)})</script>'
+            f'<script>Plotly.newPlot("flymap-map",{json.dumps([trace, *([wind_lines] if wind_latitudes else []), halos, visible_points, points])},{json.dumps(layout)},{json.dumps(config)})</script>'
             + HeatmapGenerator._add_zoom_controls("", center, zoom)
             + '</body></html>'
         )
