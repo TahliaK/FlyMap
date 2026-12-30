@@ -12,6 +12,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from ui.fileuploads import FileUploadFrame
 from ui.geooptions import GeoOptionsFrame
+from ui.dataanalysis import DataAnalysisFrame
 
 from data import DataHandler
 from file import FileHandler
@@ -40,7 +41,7 @@ class FlyMapUi(tk.Tk):
         container.grid_columnconfigure(0, weight=1)
 
 
-        for PageClass in {FileUploadFrame, GeoOptionsFrame}:
+        for PageClass in {FileUploadFrame, GeoOptionsFrame, DataAnalysisFrame}:
             page_name = PageClass.__name__
             frame = PageClass(parent=container, controller=self, data_handler=self.data_handler)
             self._pages[page_name] = frame
@@ -54,6 +55,9 @@ class FlyMapUi(tk.Tk):
     def openGeoPage(self):
         self._pages["GeoOptionsFrame"].refresh_columns()
         self._pages["GeoOptionsFrame"].tkraise();
+    
+    def openDataPage(self):
+        self._pages["DataAnalysisFrame"].tkraise();
 
     
 

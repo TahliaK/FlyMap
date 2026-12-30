@@ -1,6 +1,15 @@
+import threading
+import webbrowser
+from datetime import datetime
+from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
+import pycountry
+
+from location import LocationGenerator
+from plotter import HeatmapGenerator
+from preview import MemoryMapPreview
 from ui.infotooltip import InfoTooltip
 from weatherdata import WeatherData
 
@@ -10,6 +19,8 @@ class DataAnalysisFrame(ttk.Frame):
         super().__init__(parent)
         self.controller = controller
         self.data_handler = data_handler
+        self.heatmap_generator = HeatmapGenerator()
+        self.preview_server = MemoryMapPreview()
         self.weather_files = []
         self.weather_data = []
         self.map_style = tk.StringVar(value="OpenStreetMap")
@@ -27,7 +38,7 @@ class DataAnalysisFrame(ttk.Frame):
         weather_info = ttk.Frame(self.weather_options)
         weather_info.pack(fill="x", pady=(0, 10))
         ttk.Label(weather_info, text="Weather data files").pack(side="left")
-        InfoTooltip(weather_info, text="Compatible with text-formatted weather station reports from https://www.bom.gov.au/climate/data/").pack(
+        InfoTooltip(weather_info, text="Compatible with text-formatted weather station reports from https://www.bom.gov.au/climate/data/\nCurrently only supports one weather station for each time period").pack(
             side="left", padx=(4, 0)
         )
         weather_file_row = ttk.Frame(self.weather_options)
@@ -63,7 +74,9 @@ class DataAnalysisFrame(ttk.Frame):
         ttk.Entry(self.mapbox_token_row, textvariable=self.mapbox_access_token, show="•", width=40).pack(
             side="left", padx=8
         )
-        ttk.Button(self.map_options, text="Generate").pack(anchor="w", pady=(12, 0))
+        self.map_status = ttk.Label(self.map_options, text="")
+        self.map_status.pack(anchor="w", pady=(8, 0))
+        ttk.Button(self.map_options, text="Generate", command=self.generate_heatmap).pack(anchor="w", pady=(12, 0))
 
         self.analysis_button = ttk.Button(outer, text="Generate analysis", command=self.display_analysis)
         self.analysis_button.pack(
@@ -118,7 +131,125 @@ class DataAnalysisFrame(ttk.Frame):
             )
 
     def _update_mapbox_token_visibility(self, _event=None):
-        if self.map_style.get().startswith("Mapbox"):
+        geo_page = self.controller._pages.get("GeoOptionsFrame")
+        mapbox_geocoding = geo_page and geo_page.location_mode.get() == "Geocode an address column" and geo_page.geocoder.get() == "Mapbox"
+        if self.map_style.get().startswith("Mapbox") or mapbox_geocoding:
             self.mapbox_token_row.pack(fill="x", pady=(10, 0))
         else:
             self.mapbox_token_row.pack_forget()
+
+    def generate_heatmap(self):
+        if not self.data_handler or not self.data_handler.row_count:
+            messagebox.showinfo("Select a file", "Choose a report file first.", parent=self)
+            return
+        geo_page = self.controller._pages.get("GeoOptionsFrame")
+        upload_page = self.controller._pages.get("FileUploadFrame")
+        if not geo_page or not upload_page:
+            messagebox.showerror("Heatmap unavailable", "Location and report options are not available.", parent=self)
+            return
+        geo = geo_page.getSettings()
+        upload = upload_page.getSettings()
+        token = self.mapbox_access_token.get().strip() or geo.get("mapboxAccessToken", "").strip()
+        options = {
+            "geo": geo,
+            "severity": upload.get("severityColumn", ""),
+            "date_column": upload.get("dateColumn", ""),
+            "filter_dates": upload.get("useDateFilter", False),
+            "start": upload.get("dateFrom", "") if upload.get("useDateFilter") else "",
+            "end": upload.get("dateTo", "") if upload.get("useDateFilter") else "",
+            "token": token,
+            "style": self._selected_map_style(),
+        }
+        self.map_status.configure(text="Preparing heatmap…")
+        threading.Thread(target=self._generate_heatmap_worker, args=(options,), daemon=True).start()
+
+    def _generate_heatmap_worker(self, options):
+        try:
+            source_rows = self.data_handler.rows
+            if options["filter_dates"]:
+                source_rows = self.data_handler.filter_rows_by_date(
+                    source_rows, options["date_column"], options["start"], options["end"]
+                )
+            if not source_rows:
+                raise ValueError("No rows match the selected date range.")
+            geo = options["geo"]
+            if geo["locationMode"] == "Use latitude / longitude columns":
+                rows = self.data_handler.get_coordinate_data(
+                    geo["latitudeColumn"], geo["longitudeColumn"], options["severity"],
+                    rows=source_rows, date_column=options["date_column"] or None,
+                )
+            else:
+                country = pycountry.countries.get(name=geo["country"])
+                if country is None:
+                    raise ValueError(f"Could not determine a country code for {geo['country']}.")
+                generator = LocationGenerator(
+                    geo["geocoder"], nominatim_domain=geo["nominatimDomain"],
+                    mapbox_access_token=options["token"], state=geo["state"],
+                    country=geo["country"], country_code=country.alpha_2,
+                )
+                rows = generator.generate(
+                    source_rows, geo["addressColumn"], severity_column=options["severity"] or None,
+                    date_column=options["date_column"] or None,
+                )
+            self._attach_weather(rows)
+            title = "Reports by location"
+            if options["filter_dates"] and options["date_column"]:
+                title += f" — FROM {options['start']} TO {options['end']}"
+            if geo["locationMode"] == "Geocode an address column" and geo["geocoder"] == "Mapbox":
+                html = self.heatmap_generator.render_html(rows, map_style=options["style"], access_token=options["token"], title=title)
+                url = self.preview_server.open(html)
+                self.after(0, lambda: self._heatmap_ready(len(rows), preview_url=url))
+                return
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+            map_name = f"perth_heatmap_{timestamp}.html" if geo["locationMode"] == "Geocode an address column" else "perth_heatmap.html"
+            data_name = f"map_data_{timestamp}.csv" if geo["locationMode"] == "Geocode an address column" else "map_data.csv"
+            data_path = self.data_handler.file_handler.write_csv(rows, self.data_handler.file_handler.output_path(data_name))
+            map_path = self.heatmap_generator.create(rows, self.data_handler.file_handler.output_path(map_name), map_style=options["style"], access_token=options["token"], title=title)
+            self.after(0, lambda: self._heatmap_ready(len(rows), data_path=data_path, map_path=map_path))
+        except Exception as exc:
+            self.after(0, lambda error=str(exc): self._heatmap_failed(error))
+
+    def _attach_weather(self, rows):
+        """Add matching daily weather to mapped rows using the report date."""
+        weather_by_date = {
+            record.date: record
+            for weather_file in self.weather_data
+            for record in weather_file.records
+        }
+        if not weather_by_date:
+            return
+        for row in rows:
+            report_date = row.get("report_date", "").strip()
+            if not report_date:
+                continue
+            try:
+                day = datetime.strptime(report_date, "%d %b %y").date()
+            except ValueError:
+                continue
+            weather = weather_by_date.get(day)
+            if weather is None:
+                continue
+            row["minimum_temperature"] = weather.minimum_temperature
+            row["maximum_temperature"] = weather.maximum_temperature
+            row["wind_direction"] = weather.wind_direction_3pm
+            row["wind_speed"] = weather.wind_speed_3pm
+
+    def _selected_map_style(self):
+        return {
+            "OpenStreetMap": "open-street-map", "Mapbox Streets": "streets",
+            "Mapbox Outdoors": "outdoors", "Mapbox Light": "light",
+            "Mapbox Dark": "dark", "Mapbox Satellite": "satellite",
+        }[self.map_style.get()]
+
+    def _heatmap_ready(self, count, data_path=None, map_path=None, preview_url=None):
+        if preview_url:
+            webbrowser.open(preview_url)
+            self.map_status.configure(text=f"Previewing {count} Mapbox locations in memory.")
+        else:
+            preview_url = self.preview_server.open_file(map_path)
+            webbrowser.open(preview_url)
+            self.map_status.configure(text=f"Mapped {count} records. Data: {Path(data_path).name}; map: {Path(map_path).name}.")
+
+    def _heatmap_failed(self, error):
+        self.map_status.configure(text="Heatmap creation failed.")
+        messagebox.showerror("Could not create heatmap", error, parent=self)

@@ -20,6 +20,38 @@ class HeatmapGenerator:
     """Creates an interactive Plotly density map as a standalone HTML file."""
 
     @staticmethod
+    def _hover_text(row: dict[str, object]) -> str:
+        def present(value: object) -> bool:
+            if value is None or value == "":
+                return False
+            try:
+                return not math.isnan(float(value))
+            except (TypeError, ValueError):
+                return True
+
+        date_label = row.get("report_date") or row.get("record_id", "")
+        lines = [f"{date_label} - Severity {row.get('severity', '')}"]
+        minimum = row.get("minimum_temperature")
+        maximum = row.get("maximum_temperature")
+        if present(minimum) or present(maximum):
+            def temperature(value: object) -> str:
+                if not present(value):
+                    return "—"
+                return f"{float(value):g}"
+
+            lines.append(f"Min {temperature(minimum)}°C Max {temperature(maximum)}°C")
+        wind_speed = row.get("wind_speed")
+        wind_direction = row.get("wind_direction")
+        if present(wind_speed) or present(wind_direction):
+            wind_parts = []
+            if present(wind_speed):
+                wind_parts.append(f"{float(wind_speed):.1f} km/h")
+            if present(wind_direction):
+                wind_parts.append(str(wind_direction))
+            lines.append("Wind " + " ".join(wind_parts))
+        return "<br>".join(lines)
+
+    @staticmethod
     def _view_for_rows(rows: list[dict[str, str]]) -> tuple[dict[str, float], float]:
         """Calculate a useful initial center and zoom from coordinate bounds."""
         latitudes = [float(row["latitude"]) for row in rows]
@@ -85,6 +117,9 @@ class HeatmapGenerator:
             frame["map_label"] = report_dates.where(report_dates.str.strip().ne(""), frame["record_id"])
         else:
             frame["map_label"] = frame["record_id"]
+        frame["hover_text"] = [
+            self._hover_text(row.to_dict()) for _, row in frame.iterrows()
+        ]
         figure = px.density_mapbox(
             frame,
             lat="latitude",
@@ -94,7 +129,7 @@ class HeatmapGenerator:
             mapbox_style=map_style,
             color_continuous_scale=HEAT_COLORSCALE,
             title=title,
-            hover_data={"map_label": True, "severity": True, "latitude": False, "longitude": False},
+            hover_data={"hover_text": True, "latitude": False, "longitude": False},
         )
         figure.add_scattermapbox(
             lat=frame["latitude"],
@@ -109,8 +144,8 @@ class HeatmapGenerator:
             lon=frame["longitude"],
             mode="markers",
             marker={"size": 7, "color": "#32118f", "opacity": 0.98},
-            customdata=frame[["map_label", "severity"]],
-            hovertemplate="%{customdata[0]}<br>Severity %{customdata[1]}<extra></extra>",
+            customdata=frame["hover_text"],
+            hovertemplate="%{customdata}<extra></extra>",
             name="Reports",
             showlegend=False,
         )
@@ -199,7 +234,7 @@ class HeatmapGenerator:
             "lat": [float(row["latitude"]) for row in rows],
             "lon": [float(row["longitude"]) for row in rows],
             "z": [float(row["severity"]) for row in rows],
-            "text": [f"{row.get('report_date') or row['record_id']} · Severity {row['severity']}" for row in rows],
+            "text": [HeatmapGenerator._hover_text(row) for row in rows],
             "hovertemplate": "%{text}<extra></extra>",
             "radius": HEAT_RADIUS,
             "colorscale": HEAT_COLORSCALE,
@@ -211,8 +246,8 @@ class HeatmapGenerator:
             "lon": [float(row["longitude"]) for row in rows],
             "mode": "markers",
             "marker": {"size": 7, "color": "#32118f", "opacity": 0.98},
-            "customdata": [[row.get("report_date") or row["record_id"], row["severity"]] for row in rows],
-            "hovertemplate": "%{customdata[0]}<br>Severity %{customdata[1]}<extra></extra>",
+            "customdata": [HeatmapGenerator._hover_text(row) for row in rows],
+            "hovertemplate": "%{customdata}<extra></extra>",
             "showlegend": False,
         }
         halos = {
