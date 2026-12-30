@@ -385,3 +385,5 @@ class GeoOptionsFrame(tk.Frame):
 
     def nextPage(self):
         self._controller.geo_settings = self.getSettings()
+        self._controller.openDataPage()
+        self._controller.openDataPage()
