@@ -1,5 +1,6 @@
 import threading
 import webbrowser
+import csv
 from datetime import datetime
 from pathlib import Path
 import tkinter as tk
@@ -7,6 +8,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from plotter import HeatmapGenerator
 from preview import MemoryMapPreview
+from analysis import DataAnalyzer
 from ui.infotooltip import InfoTooltip
 from weatherdata import WeatherData
 
@@ -20,6 +22,7 @@ class DataAnalysisFrame(ttk.Frame):
         self.preview_server = MemoryMapPreview()
         self.weather_files = []
         self.weather_data = []
+        self.data_analyzer = DataAnalyzer()
         self.map_style = tk.StringVar(value="OpenStreetMap")
         self.mapbox_access_token = tk.StringVar()
 
@@ -80,7 +83,58 @@ class DataAnalysisFrame(ttk.Frame):
             anchor="w", pady=5
         )
         self.analysis_options = ttk.LabelFrame(outer, text="Analysis", padding=12)
-        ttk.Label(self.analysis_options, text="Analysis options will appear here.").pack(anchor="w")
+        analysis_controls = ttk.Frame(self.analysis_options)
+        analysis_controls.pack(fill="x", anchor="w")
+        ttk.Label(analysis_controls, text="Trend interval").pack(side="left")
+        self.analysis_granularity = tk.StringVar(value="Monthly")
+        ttk.Combobox(analysis_controls, textvariable=self.analysis_granularity, state="readonly",
+                     values=("Daily", "Weekly", "Monthly"), width=12).pack(side="left", padx=(8, 16))
+        ttk.Button(analysis_controls, text="Run", command=self.generate_analysis).pack(side="left")
+        self.save_analysis_button = ttk.Button(analysis_controls, text="Save analysis as CSV…",
+                                               command=self.save_analysis_csv, state="disabled")
+        self.save_analysis_button.pack(side="left", padx=(10, 0))
+        results_shell = ttk.Frame(self.analysis_options)
+        results_shell.pack(fill="both", expand=True, pady=(12, 0))
+        self.analysis_canvas = tk.Canvas(results_shell, height=320, highlightthickness=0)
+        analysis_scrollbar = ttk.Scrollbar(results_shell, orient="vertical", command=self.analysis_canvas.yview)
+        self.analysis_canvas.configure(yscrollcommand=analysis_scrollbar.set)
+        analysis_scrollbar.pack(side="right", fill="y")
+        self.analysis_canvas.pack(side="left", fill="both", expand=True)
+        self.analysis_content = ttk.Frame(self.analysis_canvas)
+        self._analysis_window = self.analysis_canvas.create_window((0, 0), window=self.analysis_content, anchor="nw")
+        self.analysis_content.bind("<Configure>", self._update_analysis_scroll_region)
+        self.analysis_canvas.bind("<Configure>", self._resize_analysis_content)
+        self.analysis_canvas.bind_all("<MouseWheel>", self._analysis_mousewheel)
+        self.analysis_canvas.bind_all("<Button-4>", self._analysis_mousewheel)
+        self.analysis_canvas.bind_all("<Button-5>", self._analysis_mousewheel)
+        self.analysis_results = ttk.Label(self.analysis_content, text="Choose a report file and date column to begin.",
+                                          justify="left", wraplength=650)
+        self.analysis_results.pack(anchor="w", fill="x")
+        self.weather_heading_row = None
+        self.weather_summary = None
+        self.weather_table = None
+        self.direction_table = None
+        self.latest_analysis_csv_rows = []
+
+    def _update_analysis_scroll_region(self, _event=None):
+        self.analysis_canvas.configure(scrollregion=self.analysis_canvas.bbox("all"))
+
+    def _resize_analysis_content(self, event):
+        self.analysis_canvas.itemconfigure(self._analysis_window, width=event.width)
+
+    def _analysis_mousewheel(self, event):
+        widget = event.widget
+        while widget is not None:
+            if widget in (self.analysis_canvas, self.analysis_content) or widget is self.weather_table:
+                if getattr(event, "num", None) == 4:
+                    amount = -1
+                elif getattr(event, "num", None) == 5:
+                    amount = 1
+                else:
+                    amount = -1 if event.delta > 0 else 1
+                self.analysis_canvas.yview_scroll(amount * 3, "units")
+                return "break"
+            widget = getattr(widget, "master", None)
 
     def display_weather_options(self):
         self._toggle_options(self.weather_options, before=self.map_button)
@@ -94,6 +148,108 @@ class DataAnalysisFrame(ttk.Frame):
 
     def display_analysis(self):
         self._toggle_options(self.analysis_options)
+
+    def generate_analysis(self):
+        """Collect UI choices, delegate all calculations, and render summaries."""
+        upload_page = self.controller._pages.get("FileUploadFrame")
+        if not self.data_handler or not self.data_handler.row_count or not upload_page:
+            self.analysis_results.configure(text="Choose a report file first.")
+            return
+        settings = upload_page.getSettings()
+        date_column = settings.get("dateColumn", "")
+        if not date_column:
+            self.analysis_results.configure(text="Choose a date column on the report page first.")
+            return
+        try:
+            rows = self.data_handler.rows
+            trends = self.data_analyzer.report_trends(
+                rows, date_column, settings.get("severityColumn", ""), self.analysis_granularity.get()
+            )
+            weather_records = [record for weather in self.weather_data for record in weather.records]
+            association = self.data_analyzer.weather_associations(
+                rows, date_column, weather_records, settings.get("severityColumn", "")
+            )
+        except (TypeError, ValueError, KeyError) as exc:
+            self.analysis_results.configure(text=f"Analysis could not be generated: {exc}")
+            return
+
+        self.latest_analysis_csv_rows = self.data_analyzer.to_csv_rows(trends, association)
+        self.save_analysis_button.configure(state="normal" if self.latest_analysis_csv_rows else "disabled")
+
+        if self.weather_table is not None:
+            self.weather_table.destroy()
+            self.weather_table = None
+        if self.weather_heading_row is not None:
+            self.weather_heading_row.destroy()
+            self.weather_heading_row = None
+        if self.weather_summary is not None:
+            self.weather_summary.destroy()
+            self.weather_summary = None
+        lines = ["REPORTS OVER TIME", f"Dated reports: {trends['dated_reports']} · Missing/invalid dates: {trends['undated_reports']}"]
+        if trends["periods"]:
+            lines.extend(f"  {item['period']}: {item['count']} reports" +
+                         (f" · mean severity {item['mean_severity']:.2f}" if item["mean_severity"] is not None else "")
+                         for item in trends["periods"])
+        else:
+            lines.append("  No usable report dates.")
+        lines.append("")
+        self.weather_heading_row = ttk.Frame(self.analysis_content)
+        ttk.Label(self.weather_heading_row, text="WEATHER ASSOCIATIONS").pack(side="left")
+        InfoTooltip(self.weather_heading_row, text="r is the correlation coefficient (−1 to +1). Count r compares the weather measure with daily report counts; Severity r compares it with daily mean severity. Values near zero mean little linear association. Correlation does not establish cause.").pack(side="left", padx=(5, 0))
+        self.weather_heading_row.pack(anchor="w", fill="x", pady=(8, 0))
+        self.weather_summary = ttk.Label(self.analysis_content,
+                                         text=f"Matched weather days: {association['matched_days']} of {association['report_days']} report days",
+                                         justify="left")
+        self.weather_summary.pack(anchor="w", fill="x")
+        if not weather_records:
+            lines.append("  Add weather data to compare reports with temperature, wind and rainfall.")
+        elif association["matched_days"] < 2:
+            lines.append("  At least two matched days are needed to calculate correlations.")
+        else:
+            self.weather_table = ttk.Frame(self.analysis_content)
+            columns = ("Weather measure", "Count r", "Severity r")
+            widths = (28, 16, 16)
+            for column, (heading, width) in enumerate(zip(columns, widths)):
+                ttk.Label(self.weather_table, text=heading, width=width, anchor="center" if column else "w",
+                          relief="groove", padding=(5, 4)).grid(row=0, column=column, sticky="ew")
+            for field, label in (("minimum_temperature", "Minimum temperature"), ("maximum_temperature", "Maximum temperature"),
+                                 ("rain_total", "Rainfall"), ("wind_speed_9am", "9am wind speed"), ("wind_speed_3pm", "3pm wind speed")):
+                count_corr = association["correlations"][field]["report_count"]
+                severity_corr = association["correlations"][field]["mean_severity"]
+                row_index = self.weather_table.grid_size()[1]
+                ttk.Label(self.weather_table, text=label, width=widths[0], anchor="w", relief="groove", padding=(5, 3)).grid(row=row_index, column=0, sticky="ew")
+                ttk.Label(self.weather_table, text=self._format_correlation(count_corr), width=widths[1], anchor="center", relief="groove", padding=(5, 3)).grid(row=row_index, column=1, sticky="ew")
+                ttk.Label(self.weather_table, text=self._format_correlation(severity_corr), width=widths[2], anchor="center", relief="groove", padding=(5, 3)).grid(row=row_index, column=2, sticky="ew")
+            for column in range(3):
+                self.weather_table.columnconfigure(column, weight=1)
+            self.weather_table.pack(anchor="w", fill="x", pady=(4, 0))
+            lines.append("Correlations describe associations and do not establish cause.")
+        self.analysis_results.configure(text="\n".join(lines))
+        self._update_analysis_scroll_region()
+
+    @staticmethod
+    def _format_correlation(value):
+        return "n/a" if value is None else f"{value:+.2f}"
+
+    def save_analysis_csv(self):
+        if not self.latest_analysis_csv_rows:
+            return
+        path = filedialog.asksaveasfilename(
+            parent=self, title="Save analysis as CSV", defaultextension=".csv",
+            filetypes=(("CSV files", "*.csv"), ("All files", "*.*")),
+        )
+        if not path:
+            return
+        fieldnames = list(dict.fromkeys(key for row in self.latest_analysis_csv_rows for key in row))
+        try:
+            with open(path, "w", newline="", encoding="utf-8-sig") as output_file:
+                writer = csv.DictWriter(output_file, fieldnames=fieldnames, extrasaction="ignore")
+                writer.writeheader()
+                writer.writerows(self.latest_analysis_csv_rows)
+        except OSError as exc:
+            messagebox.showerror("Could not save analysis", str(exc), parent=self)
+            return
+        self.analysis_results.configure(text=f"{self.analysis_results.cget('text')}\nSaved analysis: {Path(path).name}")
 
     def _toggle_options(self, frame, before=None):
         if frame.winfo_manager():
